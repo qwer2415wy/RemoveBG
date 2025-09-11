@@ -11,6 +11,10 @@
 #define IDC_BTN_APPLY 1003
 #define IDC_COLOR_PREVIEW 1004
 #define IDC_BTN_EYEDROPPER 1005
+#define IDC_STATIC_INFO 1006
+#define IDC_BTN_REFRESH 1007
+#define IDC_STATIC_RGB 1008
+#define IDC_BTN_REMOVE_TRANSPARENT 1009
 
 // 全域變數:
 HINSTANCE hInst;
@@ -33,6 +37,9 @@ LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
 void EnumWindowsToList(HWND hListBox);
 void SetWindowColorTransparent(HWND hwnd, COLORREF colorKey);
 void UpdateColorPreview(HWND hColorPreview, COLORREF color);
+void UpdateRGBText(HWND hRGBStatic, COLORREF color);
+void UpdateInfoText(HWND hInfoStatic, int sel);
+void RemoveWindowTransparency(HWND hwnd);
 
 // 滑鼠 hook callback
 LRESULT CALLBACK MouseHookProc(int nCode, WPARAM wParam, LPARAM lParam)
@@ -148,6 +155,15 @@ void SetWindowColorTransparent(HWND hwnd, COLORREF colorKey)
     }
 }
 
+void RemoveWindowTransparency(HWND hwnd)
+{
+    LONG exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+    if (exStyle & WS_EX_LAYERED) {
+        SetLayeredWindowAttributes(hwnd, 0, 255, 0); // 移除顏色鍵
+        SetWindowLong(hwnd, GWL_EXSTYLE, exStyle & ~WS_EX_LAYERED);
+    }
+}
+
 void UpdateColorPreview(HWND hColorPreview, COLORREF color)
 {
     HDC hdc = GetDC(hColorPreview);
@@ -159,40 +175,82 @@ void UpdateColorPreview(HWND hColorPreview, COLORREF color)
     ReleaseDC(hColorPreview, hdc);
 }
 
+void UpdateRGBText(HWND hRGBStatic, COLORREF color)
+{
+    WCHAR buf[64];
+    wsprintf(buf, L"R: %d  G: %d  B: %d", GetRValue(color), GetGValue(color), GetBValue(color));
+    SetWindowTextW(hRGBStatic, buf);
+}
+
+void UpdateInfoText(HWND hInfoStatic, int sel)
+{
+    WCHAR buf[256];
+    if (sel != LB_ERR && sel < (int)g_WindowHandles.size()) {
+        WCHAR title[256];
+        GetWindowTextW(g_WindowHandles[sel], title, 256);
+        wsprintf(buf, L"目前選取視窗: %s", title);
+    } else {
+        wsprintf(buf, L"尚未選取視窗");
+    }
+    SetWindowTextW(hInfoStatic, buf);
+}
+
 LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
+    static HWND hInfoStatic = NULL;
+    static HWND hRGBStatic = NULL;
+    static HWND hGroupBoxLeft = NULL;
+    static HWND hGroupBoxRight = NULL;
     switch (message)
     {
     case WM_CREATE:
     {
+        // 左側分區 GroupBox
+        hGroupBoxLeft = CreateWindowW(L"STATIC", L"視窗列表", WS_CHILD | WS_VISIBLE | SS_ETCHEDFRAME,
+            5, 5, 340, 350, hWnd, NULL, hInst, NULL);
+        // 右側分區 GroupBox
+        hGroupBoxRight = CreateWindowW(L"STATIC", L"操作區", WS_CHILD | WS_VISIBLE | SS_ETCHEDFRAME,
+            350, 5, 180, 350, hWnd, NULL, hInst, NULL);
         // ListBox
         g_hListBox = CreateWindowW(L"LISTBOX", NULL, WS_CHILD | WS_VISIBLE | LBS_STANDARD,
-            10, 10, 320, 300, hWnd, (HMENU)IDC_LISTBOX, hInst, NULL);
-
+            20, 30, 310, 310, hWnd, (HMENU)IDC_LISTBOX, hInst, NULL);
+        // 刷新按鈕
+        CreateWindowW(L"BUTTON", L"刷新視窗列表", WS_CHILD | WS_VISIBLE,
+            20, 345, 120, 30, hWnd, (HMENU)IDC_BTN_REFRESH, hInst, NULL);
         // 吸管按鈕
         CreateWindowW(L"BUTTON", L"吸管取色", WS_CHILD | WS_VISIBLE,
-            350, 10, 120, 40, hWnd, (HMENU)IDC_BTN_EYEDROPPER, hInst, NULL);
-
-        // 套用按鈕
+            370, 30, 140, 40, hWnd, (HMENU)IDC_BTN_EYEDROPPER, hInst, NULL);
+        // 套用透明化按鈕
         CreateWindowW(L"BUTTON", L"套用透明化", WS_CHILD | WS_VISIBLE,
-            350, 60, 120, 40, hWnd, (HMENU)IDC_BTN_APPLY, hInst, NULL);
-
+            370, 80, 140, 40, hWnd, (HMENU)IDC_BTN_APPLY, hInst, NULL);
+        // 取消透明化按鈕
+        CreateWindowW(L"BUTTON", L"取消透明化", WS_CHILD | WS_VISIBLE,
+            370, 130, 140, 40, hWnd, (HMENU)IDC_BTN_REMOVE_TRANSPARENT, hInst, NULL);
         // 顏色預覽色塊
         g_hColorPreview = CreateWindowW(L"STATIC", NULL, WS_CHILD | WS_VISIBLE | SS_OWNERDRAW,
-            350, 120, 60, 30, hWnd, (HMENU)IDC_COLOR_PREVIEW, hInst, NULL);
+            370, 180, 60, 30, hWnd, (HMENU)IDC_COLOR_PREVIEW, hInst, NULL);
         UpdateColorPreview(g_hColorPreview, g_ColorKey);
-
+        // RGB 數值顯示
+        hRGBStatic = CreateWindowW(L"STATIC", L"R: 0  G: 0  B: 0", WS_CHILD | WS_VISIBLE,
+            440, 180, 80, 30, hWnd, (HMENU)IDC_STATIC_RGB, hInst, NULL);
+        UpdateRGBText(hRGBStatic, g_ColorKey);
+        // 提示文字
+        hInfoStatic = CreateWindowW(L"STATIC", L"尚未選取視窗", WS_CHILD | WS_VISIBLE,
+            20, 380, 510, 30, hWnd, (HMENU)IDC_STATIC_INFO, hInst, NULL);
+        UpdateInfoText(hInfoStatic, LB_ERR);
         EnumWindowsToList(g_hListBox);
-
-        // 載入吸管游標
         g_hEyedropperCursor = LoadCursor(NULL, IDC_CROSS);
     }
     break;
     case WM_COMMAND:
     {
         int wmId = LOWORD(wParam);
+        int wmEvent = HIWORD(wParam);
         switch (wmId)
         {
+        case IDC_BTN_REFRESH:
+            EnumWindowsToList(g_hListBox);
+            break;
         case IDC_BTN_EYEDROPPER:
         {
             g_EyedropperMode = true;
@@ -212,8 +270,29 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             else {
                 MessageBoxW(hWnd, L"請先選擇視窗！", L"錯誤", MB_OK | MB_ICONERROR);
             }
+            UpdateInfoText(hInfoStatic, sel);
         }
         break;
+        case IDC_BTN_REMOVE_TRANSPARENT:
+        {
+            int sel = SendMessageW(g_hListBox, LB_GETCURSEL, 0, 0);
+            if (sel != LB_ERR && sel < (int)g_WindowHandles.size()) {
+                HWND targetHwnd = g_WindowHandles[sel];
+                RemoveWindowTransparency(targetHwnd);
+                MessageBoxW(hWnd, L"已取消透明化！", L"提示", MB_OK);
+            }
+            else {
+                MessageBoxW(hWnd, L"請先選擇視窗！", L"錯誤", MB_OK | MB_ICONERROR);
+            }
+            UpdateInfoText(hInfoStatic, sel);
+        }
+        break;
+        case IDC_LISTBOX:
+            if (wmEvent == LBN_SELCHANGE) {
+                int sel = SendMessageW(g_hListBox, LB_GETCURSEL, 0, 0);
+                UpdateInfoText(hInfoStatic, sel);
+            }
+            break;
         }
     }
     break;
