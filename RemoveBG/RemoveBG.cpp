@@ -96,12 +96,36 @@ LRESULT CALLBACK MouseHookProc(int nCode, WPARAM wParam, LPARAM lParam)
     return CallNextHookEx(g_hMouseHook, nCode, wParam, lParam);
 }
 
+void SetupImGuiStyle() {
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowRounding = 12.0f;
+    style.FrameRounding = 8.0f;
+    style.GrabRounding = 8.0f;
+    style.ScrollbarRounding = 8.0f;
+    style.FramePadding = ImVec2(10, 6);
+    style.ItemSpacing = ImVec2(12, 10);
+    style.WindowPadding = ImVec2(18, 18);
+    style.Colors[ImGuiCol_WindowBg] = ImVec4(0.97f, 0.97f, 1.0f, 0.95f);
+    style.Colors[ImGuiCol_Button] = ImVec4(0.38f, 0.55f, 0.85f, 1.0f);
+    style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.48f, 0.65f, 0.95f, 1.0f);
+    style.Colors[ImGuiCol_ButtonActive] = ImVec4(0.28f, 0.45f, 0.75f, 1.0f);
+    style.Colors[ImGuiCol_Header] = ImVec4(0.38f, 0.55f, 0.85f, 0.80f);
+    style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.48f, 0.65f, 0.95f, 0.80f);
+    style.Colors[ImGuiCol_HeaderActive] = ImVec4(0.28f, 0.45f, 0.75f, 0.80f);
+    style.Colors[ImGuiCol_Separator] = ImVec4(0.60f, 0.60f, 0.80f, 0.80f);
+    style.Colors[ImGuiCol_TitleBg] = ImVec4(0.38f, 0.55f, 0.85f, 1.0f);
+    style.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.48f, 0.65f, 0.95f, 1.0f);
+    style.Colors[ImGuiCol_TitleBgCollapsed] = ImVec4(0.28f, 0.45f, 0.75f, 1.0f);
+}
+
 void RenderImGuiUI() {
     static bool draggingWindow = false;
     static POINT dragStartMousePos = {0, 0};
     static RECT dragStartWindowRect = {0, 0, 0, 0};
 
-    ImGui::Begin(u8"RemoveBG 視窗工具", NULL, ImGuiWindowFlags_NoTitleBar);
+    ImGui::Begin(u8"RemoveBG 視窗工具", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
+    ImGui::TextColored(ImVec4(0.38f, 0.55f, 0.85f, 1.0f), u8"視窗管理");
+    ImGui::Separator();
     // 拖曳 ImGui 視窗時直接拖曳 Win32 視窗
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows)) {
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -122,7 +146,7 @@ void RenderImGuiUI() {
     if (draggingWindow && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
         draggingWindow = false;
     }
-    if (ImGui::Button(u8"刷新視窗列表")) {
+    if (ImGui::Button(u8"刷新視窗列表", ImVec2(160, 0))) {
         EnumWindowsToList();
         strcpy_s(statusText, sizeof(statusText), u8"已刷新視窗列表");
     }
@@ -149,22 +173,30 @@ void RenderImGuiUI() {
     else {
         ImGui::Text(u8"尚未選取視窗");
     }
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.38f, 0.55f, 0.85f, 1.0f), u8"顏色選擇");
+    ImGui::Separator();
     ImVec4 colorPreview = ImVec4(
         (float)GetRValue(g_ColorKey) / 255.0f,
         (float)GetGValue(g_ColorKey) / 255.0f,
         (float)GetBValue(g_ColorKey) / 255.0f,
         1.0f);
     ImGui::ColorButton(u8"顏色預覽", colorPreview, ImGuiColorEditFlags_NoPicker, ImVec2(60, 30));
+    ImGui::SameLine();
     ImGui::Text(u8"R: %d  G: %d  B: %d", GetRValue(g_ColorKey), GetGValue(g_ColorKey), GetBValue(g_ColorKey));
-    if (ImGui::Button(u8"吸管取色")) {
+    ImGui::Spacing();
+    if (ImGui::Button(u8"吸管取色", ImVec2(160, 0))) {
         StartEyedropper();
     }
-    if (ImGui::Button(u8"套用透明化") && selectedWindow >= 0) {
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.38f, 0.55f, 0.85f, 1.0f), u8"視窗操作");
+    ImGui::Separator();
+    if (ImGui::Button(u8"套用透明化", ImVec2(160, 0)) && selectedWindow >= 0) {
         SetWindowColorTransparent(g_WindowHandles[selectedWindow], g_ColorKey);
         strcpy_s(statusText, sizeof(statusText), u8"已套用透明化！");
     }
     ImGui::SameLine();
-    if (ImGui::Button(u8"取消透明化") && selectedWindow >= 0) {
+    if (ImGui::Button(u8"取消透明化", ImVec2(160, 0)) && selectedWindow >= 0) {
         RemoveWindowTransparency(g_WindowHandles[selectedWindow]);
         strcpy_s(statusText, sizeof(statusText), u8"已取消透明化！");
     }
@@ -177,9 +209,13 @@ void RenderImGuiUI() {
         strcpy_s(statusText, sizeof(statusText), clickThroughChecked ? u8"已忽略滑鼠鍵盤" : u8"已恢復滑鼠鍵盤");
     }
     ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.38f, 0.55f, 0.85f, 1.0f), u8"狀態");
+    ImGui::Separator();
     ImGui::Text(u8"%s", statusText);
-    // 新增關閉按鈕
-    if (ImGui::Button(u8"關閉")) {
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 180);
+    if (ImGui::Button(u8"關閉", ImVec2(160, 0))) {
         PostQuitMessage(0);
     }
     g_lastKnownGuiSize = ImGui::GetWindowSize();
@@ -345,6 +381,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     ImGui_ImplWin32_Init(g_hWnd);
     ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dDeviceContext);
     ImGui::StyleColorsLight();
+    SetupImGuiStyle();
 
     // 使用 Windows 已安裝的中文字型（微軟正黑體）
     ImGuiIO& io = ImGui::GetIO();
@@ -396,6 +433,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
+
+    // 程式結束前復原被選取視窗
+    if (selectedWindow >= 0 && selectedWindow < (int)g_WindowHandles.size()) {
+        HWND hwnd = g_WindowHandles[selectedWindow];
+        RemoveWindowTransparency(hwnd);
+        SetWindowTopMost(hwnd, false);
+        SetWindowClickThrough(hwnd, false);
+    }
 
     CleanupDeviceD3D();
     UnregisterClass(wc.lpszClassName, hInstance);
