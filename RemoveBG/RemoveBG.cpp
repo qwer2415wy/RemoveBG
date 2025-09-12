@@ -1,8 +1,10 @@
-﻿#include <windows.h>
+﻿#define _CRT_SECURE_NO_WARNINGS
+#include <windows.h>
 #include <d3d11.h>
 #include <vector>
 #include <string>
 #include <dwmapi.h>
+#include <fstream>
 
 #include "ImGUI/imgui.h"
 #include "ImGUI/backends/imgui_impl_win32.h"
@@ -29,7 +31,11 @@ extern HWND g_hWnd;
 BOOL CALLBACK EnumWindowsProc(HWND hwnd, LPARAM lParam) {
     WCHAR title[256];
     GetWindowTextW(hwnd, title, 256);
-    if (IsWindowVisible(hwnd) && wcslen(title) > 0) {
+    LONG style = GetWindowLong(hwnd, GWL_STYLE);
+    LONG exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+    // 只顯示有標題、可見、且是正常頂層視窗（排除工具列/背景程式）
+    if (IsWindowVisible(hwnd) && wcslen(title) > 0 &&
+        ((exStyle & WS_EX_APPWINDOW) || (style & WS_OVERLAPPEDWINDOW)) && !(exStyle & WS_EX_TOOLWINDOW)) {
         g_WindowHandles.push_back(hwnd);
     }
     return TRUE;
@@ -123,7 +129,10 @@ void RenderImGuiUI() {
     static POINT dragStartMousePos = {0, 0};
     static RECT dragStartWindowRect = {0, 0, 0, 0};
 
+    // 設定視窗最大/最小尺寸（更窄）
+    ImGui::SetNextWindowSizeConstraints(ImVec2(320, 300), ImVec2(480, 600));
     ImGui::Begin(u8"RemoveBG 視窗工具", NULL, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
+
     ImGui::TextColored(ImVec4(0.38f, 0.55f, 0.85f, 1.0f), u8"視窗管理");
     ImGui::Separator();
     // 拖曳 ImGui 視窗時直接拖曳 Win32 視窗
@@ -146,10 +155,13 @@ void RenderImGuiUI() {
     if (draggingWindow && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
         draggingWindow = false;
     }
-    if (ImGui::Button(u8"刷新視窗列表", ImVec2(160, 0))) {
+    if (ImGui::Button(u8"刷新視窗列表", ImVec2(-1, 0))) {
         EnumWindowsToList();
         strcpy_s(statusText, sizeof(statusText), u8"已刷新視窗列表");
     }
+    // 滿版顯示視窗列表
+    ImVec2 listBoxSize = ImVec2(ImGui::GetContentRegionAvail().x, 120);
+    ImGui::BeginChild("WindowList", listBoxSize, true, ImGuiWindowFlags_HorizontalScrollbar);
     std::vector<std::string> windowNames;
     for (HWND hwnd : g_WindowHandles) {
         WCHAR title[256];
@@ -158,21 +170,21 @@ void RenderImGuiUI() {
         WideCharToMultiByte(CP_UTF8, 0, title, -1, mbTitle, sizeof(mbTitle), NULL, NULL);
         windowNames.push_back(std::string(mbTitle));
     }
-    if (!windowNames.empty()) {
-        ImGui::ListBox(u8"視窗列表", &selectedWindow,
-            [](void* data, int idx, const char** out_text) {
-                auto& names = *static_cast<std::vector<std::string>*>(data);
-                *out_text = names[idx].c_str();
-                return true;
-            },
-            &windowNames, (int)windowNames.size(), 8);
+    for (int i = 0; i < (int)windowNames.size(); ++i) {
+        bool isSelected = (selectedWindow == i);
+        std::string uniqueLabel = windowNames[i] + "##" + std::to_string(i);
+        if (ImGui::Selectable(uniqueLabel.c_str(), isSelected, ImGuiSelectableFlags_SpanAllColumns)) {
+            selectedWindow = i;
+        }
     }
+    ImGui::EndChild();
     if (selectedWindow >= 0 && selectedWindow < (int)g_WindowHandles.size()) {
         ImGui::Text(u8"目前選取視窗: %s", windowNames[selectedWindow].c_str());
-    }
-    else {
+    } else {
         ImGui::Text(u8"尚未選取視窗");
     }
+
+    // 顏色選擇區塊
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.38f, 0.55f, 0.85f, 1.0f), u8"顏色選擇");
     ImGui::Separator();
@@ -185,18 +197,19 @@ void RenderImGuiUI() {
     ImGui::SameLine();
     ImGui::Text(u8"R: %d  G: %d  B: %d", GetRValue(g_ColorKey), GetGValue(g_ColorKey), GetBValue(g_ColorKey));
     ImGui::Spacing();
-    if (ImGui::Button(u8"吸管取色", ImVec2(160, 0))) {
+    if (ImGui::Button(u8"吸管取色", ImVec2(-1, 0))) {
         StartEyedropper();
     }
+
+    // 視窗操作區塊
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.38f, 0.55f, 0.85f, 1.0f), u8"視窗操作");
     ImGui::Separator();
-    if (ImGui::Button(u8"套用透明化", ImVec2(160, 0)) && selectedWindow >= 0) {
+    if (ImGui::Button(u8"套用透明化", ImVec2(-1, 0)) && selectedWindow >= 0) {
         SetWindowColorTransparent(g_WindowHandles[selectedWindow], g_ColorKey);
         strcpy_s(statusText, sizeof(statusText), u8"已套用透明化！");
     }
-    ImGui::SameLine();
-    if (ImGui::Button(u8"取消透明化", ImVec2(160, 0)) && selectedWindow >= 0) {
+    if (ImGui::Button(u8"取消透明化", ImVec2(-1, 0)) && selectedWindow >= 0) {
         RemoveWindowTransparency(g_WindowHandles[selectedWindow]);
         strcpy_s(statusText, sizeof(statusText), u8"已取消透明化！");
     }
@@ -208,10 +221,12 @@ void RenderImGuiUI() {
         SetWindowClickThrough(g_WindowHandles[selectedWindow], clickThroughChecked);
         strcpy_s(statusText, sizeof(statusText), clickThroughChecked ? u8"已忽略滑鼠鍵盤" : u8"已恢復滑鼠鍵盤");
     }
+
+    // 狀態區塊
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.38f, 0.55f, 0.85f, 1.0f), u8"狀態");
     ImGui::Separator();
-    ImGui::Text(u8"%s", statusText);
+    ImGui::TextWrapped(u8"%s", statusText);
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 180);
@@ -355,10 +370,19 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
+    // 啟動時設工作目錄為 exe 所在目錄
+    WCHAR exePath[MAX_PATH];
+    GetModuleFileNameW(NULL, exePath, MAX_PATH);
+    WCHAR* lastSlash = wcsrchr(exePath, L'\\');
+    if (lastSlash) {
+        *lastSlash = 0;
+        SetCurrentDirectoryW(exePath);
+    }
+
     WNDCLASSEX wc = { sizeof(WNDCLASSEX), CS_CLASSDC, WndProc, 0L, 0L, hInstance, NULL, NULL, NULL, NULL, L"RemoveBG", NULL };
     RegisterClassEx(&wc);
 
-    g_hWnd = CreateWindow(wc.lpszClassName, L"RemoveBG", WS_POPUP, 100, 100, 50, 50, NULL, NULL, wc.hInstance, NULL);
+    g_hWnd = CreateWindow(wc.lpszClassName, L"RemoveBG", WS_POPUP, 100, 100, 800, 600, NULL, NULL, wc.hInstance, NULL);
 
     if (!g_hWnd) {
         MessageBoxA(NULL, u8"CreateWindow 失敗！", u8"錯誤", MB_OK);
@@ -383,12 +407,22 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     ImGui::StyleColorsLight();
     SetupImGuiStyle();
 
-    // 使用 Windows 已安裝的中文字型（微軟正黑體）
+    // 使用 Windows 已安裝的中文字型（微軟正黑體），若失敗則用預設字型
     ImGuiIO& io = ImGui::GetIO();
-    io.Fonts->AddFontFromFileTTF(u8"C:\\Windows\\Fonts\\msjh.ttc", 20.0f, NULL, io.Fonts->GetGlyphRangesChineseFull());
+    std::ifstream fontFile(u8"C:\\Windows\\Fonts\\msjh.ttc");
+    if (fontFile.good()) {
+        io.Fonts->AddFontFromFileTTF(u8"C:\\Windows\\Fonts\\msjh.ttc", 20.0f, NULL, io.Fonts->GetGlyphRangesChineseFull());
+    } else {
+        io.Fonts->AddFontDefault();
+    }
 
     ShowWindow(g_hWnd, SW_SHOWDEFAULT);
     UpdateWindow(g_hWnd);
+
+    // 讓 Win32 視窗透明背景但 ImGui GUI可見
+    LONG exStyle = GetWindowLong(g_hWnd, GWL_EXSTYLE);
+    SetWindowLong(g_hWnd, GWL_EXSTYLE, exStyle | WS_EX_LAYERED);
+    SetLayeredWindowAttributes(g_hWnd, 0, 255, LWA_ALPHA); // alpha=255 完全不透明（ImGui可見）
 
     // --- 新增開始：啟用 DWM 透明效果 ---
     MARGINS margins = { -1 };
@@ -411,16 +445,26 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         RenderImGuiUI();
         if (g_lastKnownGuiSize.x > 0 && g_lastKnownGuiSize.y > 0)
         {
-            RECT rect;
-            GetClientRect(g_hWnd, &rect); // 獲取目前視窗客戶區的大小
-
-            // 比較 HWND 的大小和 ImGui UI 的大小
-            if (rect.right != (LONG)g_lastKnownGuiSize.x || rect.bottom != (LONG)g_lastKnownGuiSize.y)
+            // 取得 ImGui UI 尺寸
+            int uiWidth = (int)g_lastKnownGuiSize.x;
+            int uiHeight = (int)g_lastKnownGuiSize.y;
+            // 用 AdjustWindowRectEx 計算正確外部視窗大小
+            RECT rc = { 0, 0, uiWidth, uiHeight };
+            DWORD style = GetWindowLong(g_hWnd, GWL_STYLE);
+            DWORD exStyle = GetWindowLong(g_hWnd, GWL_EXSTYLE);
+            AdjustWindowRectEx(&rc, style, FALSE, exStyle);
+            int winWidth = rc.right - rc.left;
+            int winHeight = rc.bottom - rc.top;
+            RECT winRect;
+            GetWindowRect(g_hWnd, &winRect);
+            if ((winRect.right - winRect.left) != winWidth || (winRect.bottom - winRect.top) != winHeight)
             {
-                // 如果不匹配，就調整 HWND 的大小以適應 ImGui UI
-                // 使用 SWP_NOMOVE 確保視窗位置不變，只改變大小
-                SetWindowPos(g_hWnd, NULL, 0, 0, (int)g_lastKnownGuiSize.x, (int)g_lastKnownGuiSize.y, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                SetWindowPos(g_hWnd, NULL, winRect.left, winRect.top, winWidth, winHeight, SWP_NOZORDER | SWP_NOACTIVATE);
             }
+            // 設定圓角遮罩，範圍用 winWidth/winHeight
+            int rounding = (int)ImGui::GetStyle().WindowRounding;
+            HRGN hRgn = CreateRoundRectRgn(0, 0, winWidth, winHeight, rounding * 2, rounding * 2);
+            SetWindowRgn(g_hWnd, hRgn, TRUE);
         }
         ImGui::Render();
         g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, NULL);
@@ -434,7 +478,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
 
-    // 程式結束前復原被選取視窗
     if (selectedWindow >= 0 && selectedWindow < (int)g_WindowHandles.size()) {
         HWND hwnd = g_WindowHandles[selectedWindow];
         RemoveWindowTransparency(hwnd);
