@@ -1,22 +1,29 @@
-﻿// RemoveBG.cpp - ImGui + Win32/DX11 最簡主程式
-#include <windows.h>
+﻿#include <windows.h>
 #include <d3d11.h>
 #include <vector>
 #include <string>
+#include <dwmapi.h>
+
 #include "ImGUI/imgui.h"
 #include "ImGUI/backends/imgui_impl_win32.h"
 #include "ImGUI/backends/imgui_impl_dx11.h"
 #pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dwmapi.lib")
 
 // 全域變數
 COLORREF g_ColorKey = RGB(0, 0, 0);
 std::vector<HWND> g_WindowHandles;
-char statusText[256] = "狀態：準備就緒";
+char statusText[256] = u8"狀態：準備就緒";
 int selectedWindow = -1;
 bool topMostChecked = false;
 bool clickThroughChecked = false;
 HHOOK g_hMouseHook = NULL;
 bool g_EyedropperMode = false;
+ImVec2 g_lastKnownGuiSize;
+bool g_isDragging = false;
+POINT g_dragStartPos;
+RECT g_windowStartRect;
+extern HWND g_hWnd;
 
 // 枚舉視窗
 BOOL CALLBACK EnumWindowsProc(HWND hwnd, LPARAM lParam) {
@@ -64,7 +71,7 @@ void StartEyedropper() {
     g_EyedropperMode = true;
     SetCursor(LoadCursor(NULL, IDC_CROSS));
     g_hMouseHook = SetWindowsHookEx(WH_MOUSE_LL, MouseHookProc, NULL, 0);
-    strcpy_s(statusText, sizeof(statusText), "請在螢幕上點擊欲取色的位置。");
+    strcpy_s(statusText, sizeof(statusText), u8"請在螢幕上點擊欲取色的位置。");
 }
 
 // 滑鼠 hook callback（只保留一份）
@@ -83,16 +90,38 @@ LRESULT CALLBACK MouseHookProc(int nCode, WPARAM wParam, LPARAM lParam)
             UnhookWindowsHookEx(g_hMouseHook);
             g_hMouseHook = NULL;
         }
-        sprintf_s(statusText, "已取得顏色！ R:%d G:%d B:%d", GetRValue(g_ColorKey), GetGValue(g_ColorKey), GetBValue(g_ColorKey));
+        sprintf_s(statusText, u8"已取得顏色！ R:%d G:%d B:%d", GetRValue(g_ColorKey), GetGValue(g_ColorKey), GetBValue(g_ColorKey));
         return 1; // 阻止事件傳遞
     }
     return CallNextHookEx(g_hMouseHook, nCode, wParam, lParam);
 }
 
-// ImGui 介面
 void RenderImGuiUI() {
-    ImGui::Begin(u8"RemoveBG 視窗工具");
-    ImGui::Text(u8"RemoveBG DX11 + ImGui 測試");
+    static bool draggingWindow = false;
+    static POINT dragStartMousePos = {0, 0};
+    static RECT dragStartWindowRect = {0, 0, 0, 0};
+
+    ImGui::Begin(u8"RemoveBG 視窗工具", NULL, ImGuiWindowFlags_NoTitleBar);
+    // 拖曳 ImGui 視窗時直接拖曳 Win32 視窗
+    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows)) {
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            draggingWindow = true;
+            GetCursorPos(&dragStartMousePos);
+            GetWindowRect(g_hWnd, &dragStartWindowRect);
+        }
+    }
+    if (draggingWindow && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        POINT currentPos;
+        GetCursorPos(&currentPos);
+        int deltaX = currentPos.x - dragStartMousePos.x;
+        int deltaY = currentPos.y - dragStartMousePos.y;
+        int newX = dragStartWindowRect.left + deltaX;
+        int newY = dragStartWindowRect.top + deltaY;
+        SetWindowPos(g_hWnd, NULL, newX, newY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (draggingWindow && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        draggingWindow = false;
+    }
     if (ImGui::Button(u8"刷新視窗列表")) {
         EnumWindowsToList();
         strcpy_s(statusText, sizeof(statusText), u8"已刷新視窗列表");
@@ -116,15 +145,16 @@ void RenderImGuiUI() {
     }
     if (selectedWindow >= 0 && selectedWindow < (int)g_WindowHandles.size()) {
         ImGui::Text(u8"目前選取視窗: %s", windowNames[selectedWindow].c_str());
-    } else {
+    }
+    else {
         ImGui::Text(u8"尚未選取視窗");
     }
     ImVec4 colorPreview = ImVec4(
-        (float)GetRValue(g_ColorKey)/255.0f,
-        (float)GetGValue(g_ColorKey)/255.0f,
-        (float)GetBValue(g_ColorKey)/255.0f,
+        (float)GetRValue(g_ColorKey) / 255.0f,
+        (float)GetGValue(g_ColorKey) / 255.0f,
+        (float)GetBValue(g_ColorKey) / 255.0f,
         1.0f);
-    ImGui::ColorButton(u8"顏色預覽", colorPreview, ImGuiColorEditFlags_NoPicker, ImVec2(60,30));
+    ImGui::ColorButton(u8"顏色預覽", colorPreview, ImGuiColorEditFlags_NoPicker, ImVec2(60, 30));
     ImGui::Text(u8"R: %d  G: %d  B: %d", GetRValue(g_ColorKey), GetGValue(g_ColorKey), GetBValue(g_ColorKey));
     if (ImGui::Button(u8"吸管取色")) {
         StartEyedropper();
@@ -148,6 +178,11 @@ void RenderImGuiUI() {
     }
     ImGui::Separator();
     ImGui::Text(u8"%s", statusText);
+    // 新增關閉按鈕
+    if (ImGui::Button(u8"關閉")) {
+        PostQuitMessage(0);
+    }
+    g_lastKnownGuiSize = ImGui::GetWindowSize();
     ImGui::End();
 }
 
@@ -204,10 +239,58 @@ void CreateRenderTarget() {
     }
 }
 
+// 處理 ImGui 視窗的透明度和拖動
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam))
-        return true;
+    // 只有在 ImGui context 已建立時才呼叫 ImGui_ImplWin32_WndProcHandler
+    if (ImGui::GetCurrentContext() != nullptr) {
+        if (ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam))
+            return true;
+    }
+    // 只有在 ImGui context 已建立時才取得 IO
+    ImGuiIO* pIO = ImGui::GetCurrentContext() ? &ImGui::GetIO() : nullptr;
     switch (msg) {
+    case WM_LBUTTONDOWN:
+    {
+        if (!pIO || !pIO->WantCaptureMouse) {
+            g_isDragging = true;
+            GetCursorPos(&g_dragStartPos);
+            GetWindowRect(hWnd, &g_windowStartRect);
+            SetCapture(hWnd);
+        }
+        return 0;
+    }
+    case WM_LBUTTONUP:
+    {
+        g_isDragging = false;
+        ReleaseCapture();
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+    {
+        if (g_isDragging) {
+            POINT currentPos;
+            GetCursorPos(&currentPos);
+
+            // 計算滑鼠移動的位移
+            int deltaX = currentPos.x - g_dragStartPos.x;
+            int deltaY = currentPos.y - g_dragStartPos.y;
+
+            // 計算視窗新的位置
+            int newX = g_windowStartRect.left + deltaX;
+            int newY = g_windowStartRect.top + deltaY;
+
+            // 使用 SetWindowPos 即時移動視窗
+            SetWindowPos(hWnd, NULL, newX, newY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        return 0;
+    }
+    case WM_NCCALCSIZE:
+    {
+        if (wParam == TRUE) {
+            return 0;
+        }
+        break;
+    }
     case WM_SIZE:
         if (g_pd3dDevice != NULL && wParam != SIZE_MINIMIZED) {
             if (g_mainRenderTargetView) { g_mainRenderTargetView->Release(); g_mainRenderTargetView = NULL; }
@@ -219,6 +302,18 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         CleanupDeviceD3D();
         PostQuitMessage(0);
         return 0;
+    case WM_NCHITTEST:
+    {
+        // 只有在 ImGui context 已建立時才取得 IO
+        if (pIO && pIO->WantCaptureMouse) {
+            break;
+        }
+        LRESULT hit = DefWindowProc(hWnd, msg, wParam, lParam);
+        if (hit == HTCLIENT) {
+            return HTCAPTION;
+        }
+        return hit;
+    }
     }
     return DefWindowProc(hWnd, msg, wParam, lParam);
 }
@@ -226,20 +321,25 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     WNDCLASSEX wc = { sizeof(WNDCLASSEX), CS_CLASSDC, WndProc, 0L, 0L, hInstance, NULL, NULL, NULL, NULL, L"RemoveBG", NULL };
     RegisterClassEx(&wc);
-    g_hWnd = CreateWindow(wc.lpszClassName, L"RemoveBG", WS_OVERLAPPEDWINDOW, 100, 100, 800, 600, NULL, NULL, wc.hInstance, NULL);
+
+    g_hWnd = CreateWindow(wc.lpszClassName, L"RemoveBG", WS_POPUP, 100, 100, 50, 50, NULL, NULL, wc.hInstance, NULL);
+
     if (!g_hWnd) {
-        MessageBoxA(NULL, "CreateWindow 失敗！", "錯誤", MB_OK);
+        MessageBoxA(NULL, u8"CreateWindow 失敗！", u8"錯誤", MB_OK);
         return 0;
     }
+
     if (!CreateDeviceD3D(g_hWnd)) {
-        MessageBoxA(NULL, "DX11 初始化失敗！", "錯誤", MB_OK);
+        MessageBoxA(NULL, u8"DX11 初始化失敗！", u8"錯誤", MB_OK);
         return 0;
     }
+
     CreateRenderTarget();
     if (!g_mainRenderTargetView) {
-        MessageBoxA(NULL, "DX11 RenderTargetView 建立失敗！", "錯誤", MB_OK);
+        MessageBoxA(NULL, u8"DX11 RenderTargetView 建立失敗！", u8"錯誤", MB_OK);
         return 0;
     }
+
     // ImGui 初始化
     ImGui::CreateContext();
     ImGui_ImplWin32_Init(g_hWnd);
@@ -248,10 +348,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
 
     // 使用 Windows 已安裝的中文字型（微軟正黑體）
     ImGuiIO& io = ImGui::GetIO();
-    io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\msjh.ttc", 20.0f, NULL, io.Fonts->GetGlyphRangesChineseFull());
+    io.Fonts->AddFontFromFileTTF(u8"C:\\Windows\\Fonts\\msjh.ttc", 20.0f, NULL, io.Fonts->GetGlyphRangesChineseFull());
 
     ShowWindow(g_hWnd, SW_SHOWDEFAULT);
     UpdateWindow(g_hWnd);
+
+    // --- 新增開始：啟用 DWM 透明效果 ---
+    MARGINS margins = { -1 };
+    DwmExtendFrameIntoClientArea(g_hWnd, &margins);
+    // --- 新增結束 ---
+
     MSG msg;
     ZeroMemory(&msg, sizeof(msg));
     while (msg.message != WM_QUIT) {
@@ -260,20 +366,37 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
             DispatchMessage(&msg);
             continue;
         }
+
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
+
         RenderImGuiUI();
+        if (g_lastKnownGuiSize.x > 0 && g_lastKnownGuiSize.y > 0)
+        {
+            RECT rect;
+            GetClientRect(g_hWnd, &rect); // 獲取目前視窗客戶區的大小
+
+            // 比較 HWND 的大小和 ImGui UI 的大小
+            if (rect.right != (LONG)g_lastKnownGuiSize.x || rect.bottom != (LONG)g_lastKnownGuiSize.y)
+            {
+                // 如果不匹配，就調整 HWND 的大小以適應 ImGui UI
+                // 使用 SWP_NOMOVE 確保視窗位置不變，只改變大小
+                SetWindowPos(g_hWnd, NULL, 0, 0, (int)g_lastKnownGuiSize.x, (int)g_lastKnownGuiSize.y, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
         ImGui::Render();
         g_pd3dDeviceContext->OMSetRenderTargets(1, &g_mainRenderTargetView, NULL);
-        float clear_color[4] = { 0.9f, 0.9f, 0.9f, 1.0f };
+        float clear_color[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
         g_pd3dDeviceContext->ClearRenderTargetView(g_mainRenderTargetView, clear_color);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         g_pSwapChain->Present(1, 0);
     }
+
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
+
     CleanupDeviceD3D();
     UnregisterClass(wc.lpszClassName, hInstance);
     return 0;
